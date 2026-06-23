@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>リアルタイム映画音響シミュレーター</title>
+    <style>
+        body {
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            text-align: center;
+            background: #11141a;
+            color: #e0e6ed;
+            margin: 0;
+            padding: 40px 20px;
+        }
+        .container {
+            max-width: 500px;
+            margin: 0 auto;
+            background: #1c2331;
+            padding: 30px;
+            border-radius: 12px;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+            border: 1px solid #2c374e;
+        }
+        h1 {
+            font-size: 24px;
+            color: #00ffff;
+            margin-bottom: 10px;
+            text-shadow: 0 0 10px rgba(0,255,255,0.3);
+        }
+        .instruction {
+            color: #8a99ad;
+            font-size: 14px;
+            margin-bottom: 30px;
+        }
+        button {
+            padding: 15px 30px;
+            font-size: 16px;
+            font-weight: bold;
+            background: linear-gradient(135deg, #007bff, #00ffff);
+            color: #fff;
+            border: none;
+            border-radius: 30px;
+            cursor: pointer;
+            box-shadow: 0 4px 15px rgba(0,123,255,0.4);
+            transition: all 0.3s ease;
+        }
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(0,255,255,0.6);
+        }
+        button:disabled {
+            background: #28a745;
+            box-shadow: none;
+            transform: none;
+            cursor: default;
+        }
+        .control-panel {
+            margin-top: 40px;
+            text-align: left;
+            background: #151b26;
+            padding: 20px;
+            border-radius: 8px;
+        }
+        .control-group {
+            margin-bottom: 20px;
+        }
+        .control-group:last-child {
+            margin-bottom: 0;
+        }
+        label {
+            display: block;
+            font-size: 14px;
+            font-weight: bold;
+            margin-bottom: 8px;
+            color: #a0aec0;
+        }
+        .slider-wrapper {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+        input[type="range"] {
+            flex: 1;
+            accent-color: #00ffff;
+            cursor: pointer;
+        }
+        .value-display {
+            font-family: monospace;
+            font-size: 16px;
+            color: #00ffff;
+            width: 50px;
+            text-align: right;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1>CINEMA AUDIO SIMULATOR</h1>
+        <p class="instruction">※ ハウリング防止のため、必ずイヤホンを着用してください。</p>
+        
+        <button id="start-btn">映画音響モードを起動</button>
+
+        <div class="control-panel">
+            <!-- 重低音調節スライダー -->
+            <div class="control-group">
+                <label for="bass-slider">🎬 重低音の強さ (Subwoofer / Bass Boost)</label>
+                <div class="slider-wrapper">
+                    <input type="range" id="bass-slider" min="0" max="15" step="0.5" value="6">
+                    <span id="bass-value" class="value-display">+6dB</span>
+                </div>
+            </div>
+
+            <!-- 空間の広さスライダー -->
+            <div class="control-group">
+                <label for="reverb-slider">🏛 劇場の広がり (シアターエコー)</label>
+                <div class="slider-wrapper">
+                    <input type="range" id="reverb-slider" min="0" max="1" step="0.05" value="0.3">
+                    <span id="reverb-value" class="value-display">30%</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const startBtn = document.getElementById('start-btn');
+        const bassSlider = document.getElementById('bass-slider');
+        const bassValue = document.getElementById('bass-value');
+        const reverbSlider = document.getElementById('reverb-slider');
+        const reverbValue = document.getElementById('reverb-value');
+
+        let audioCtx = null;
+        let bassFilter = null;
+        let reverbGain = null;
+        let isAudioStarted = false;
+
+        // 映画音響の初期化
+        async function initMovieAudio() {
+            if (isAudioStarted) return;
+
+            try {
+                // マイク入力の取得
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    audio: {
+                        echoCancellation: false, // エコーキャンセラーをオフにして原音を維持
+                        noiseSuppression: false,  // ノイズ抑制をオフにして低音の削れを防ぐ
+                        autoGainControl: false   // 自動音量調節をオフ
+                    }
+                });
+
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                const source = audioCtx.createMediaStreamSource(stream);
+
+                // --- 1. 重低音強化フィルター (Low-shelf Filter) ---
+                // 映画館のウーファーを再現するため、低音域（150Hz以下）をブーストするフィルター
+                bassFilter = audioCtx.createBiquadFilter();
+                bassFilter.type = 'lowshelf';
+                bassFilter.frequency.setValueAtTime(150, audioCtx.currentTime); 
+                bassFilter.gain.setValueAtTime(parseFloat(bassSlider.value), audioCtx.currentTime);
+
+                // --- 2. シアター残響エフェクト (Delayによる疑似サラウンド空間) ---
+                // 映画館の広い空間の壁の反射音（ディレイ）をシミュレート
+                const delayNode = audioCtx.createDelay();
+                delayNode.delayTime.setValueAtTime(0.04, audioCtx.currentTime); // 40msの遅延で広がり感を出す
+
+                const delayFeedback = audioCtx.createGain();
+                delayFeedback.gain.setValueAtTime(0.2, audioCtx.currentTime); // 反射の残り具合
+
+                reverbGain = audioCtx.createGain(); // エフェクト音のミックス量
+                reverbGain.gain.setValueAtTime(parseFloat(reverbSlider.value), audioCtx.currentTime);
+
+                // ディレイループの構築
+                delayNode.connect(delayFeedback);
+                delayFeedback.connect(delayNode);
+
+                // --- 3. オーディオグラフの接続 ---
+                // [マイク] ──> [重低音フィルター] ──┬──> [スピーカー] (原音)
+                //                                   └──> [遅延空間] ──> [エフェクト音量] ──> [スピーカー]
+                source.connect(bassFilter);
+                
+                // メインの音
+                bassFilter.connect(audioCtx.destination);
+                
+                // 空間の広がり用の音
+                bassFilter.connect(delayNode);
+                delayNode.connect(reverbGain);
+                reverbGain.connect(audioCtx.destination);
+
+                // UIの更新
+                isAudioStarted = true;
+                startBtn.textContent = "シアター音響 稼働中";
+                startBtn.style.background = "#28a745";
+                startBtn.disabled = true;
+
+            } catch (err) {
+                console.error('オーディオの初期化に失敗しました:', err);
+                alert('マイクの許可が必要です。');
+            }
+        }
+
+        // 重低音スライダーのイベントリスナー
+        bassSlider.addEventListener('input', (e) => {
+            const val = e.target.value;
+            bassValue.textContent = `+${val}dB`;
+            if (bassFilter) {
+                // リアルタイムに重低音の強さを変更
+                bassFilter.gain.setValueAtTime(parseFloat(val), audioCtx.currentTime);
+            }
+        });
+
+        // 劇場空間スライダーのイベントリスナー
+        reverbSlider.addEventListener('input', (e) => {
+            const val = e.target.value;
+            reverbValue.textContent = `${Math.round(val * 100)}%`;
+            if (reverbGain) {
+                // リアルタイムにエコーの深さを変更
+                reverbGain.gain.setValueAtTime(parseFloat(val), audioCtx.currentTime);
+            }
+        });
+
+        // 開始ボタンクリック
+        startBtn.addEventListener('click', initMovieAudio);
+    </script>
+</body>
+</html>
